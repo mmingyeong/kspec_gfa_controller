@@ -579,3 +579,22 @@ def test_get_crvals_from_images_preserves_order_and_nan(tmp_path, monkeypatch, l
     assert math.isnan(cr1[1]) and math.isnan(cr2[1])
     assert cr1[2] == 102.0 and cr2[2] == 202.0
     assert math.isnan(cr1[3]) and math.isnan(cr2[3])
+
+
+def test_logger_selection():
+    from unittest.mock import Mock
+
+    plain = _plain_test_logger()
+    wrapper = Mock(spec=mod.GFALogger)
+    wrapper.logger = plain
+    assert mod._get_logger(None) is mod.BASE_LOGGER
+    assert mod._get_logger(wrapper) is plain
+    assert mod._get_logger(plain) is plain
+
+
+def test_truncated_listing_and_fit_extension(tmp_path, lg):
+    output = tmp_path / "image.new"
+    output.touch()
+    (tmp_path / "other").touch()
+    assert mod._list_dir(tmp_path, limit=1) == ["image.new", "... (1 more)"]
+    assert mod._find_solved_new_file(tmp_path / "image.fit", tmp_path, lg) == output

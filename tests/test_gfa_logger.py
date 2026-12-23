@@ -152,3 +152,8 @@ def test_log_methods_do_not_raise(tmp_path):
     g.warning("w")
     g.error("e")
     g.critical("c")
+    assert g.getEffectiveLevel() == g.logger.getEffectiveLevel()
+    try:
+        raise ValueError("test exception")
+    except ValueError:
+        g.exception("caught error")

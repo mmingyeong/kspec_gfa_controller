@@ -1,31 +1,17 @@
 # tests/test_gfa_environment.py
-import sys
-import types
 import json
 from pathlib import Path
 
 import pytest
 
 
-# -----------------------------------------------------------------------------
-# ✅ IMPORT BLOCKER: gfa_environment import 전에 gfa_guider를 가짜로 주입
-# (gfa_environment.py가 "from .gfa_guider import GFAGuider"를 하므로,
-#  여기서 먼저 sys.modules에 stub을 넣어 SciPy import를 원천 차단)
-# -----------------------------------------------------------------------------
-fake_gfa_guider = types.ModuleType("kspec_gfa_controller.gfa_guider")
-
-
 class FakeGuider:
-    def __init__(self, config, logger):
+    def __init__(self, config, logger, save_root):
+        self.save_root = save_root
         self.config = config
         self.logger = logger
 
 
-fake_gfa_guider.GFAGuider = FakeGuider
-sys.modules["kspec_gfa_controller.gfa_guider"] = fake_gfa_guider
-
-
-# 이제 안전하게 import 가능 (SciPy 안 불림)
 import kspec_gfa_controller.gfa_environment as gfa_environment
 
 
@@ -60,7 +46,8 @@ class FakeController:
 
 
 class FakeAstrometry:
-    def __init__(self, config, logger):
+    def __init__(self, config, logger, save_root):
+        self.save_root = save_root
         self.config = config
         self.logger = logger
 
@@ -141,6 +128,7 @@ def test_get_camera_ids_plate_and_finder(tmp_path):
 # -------------------------
 def test_environment_plate(monkeypatch, tmp_path):
     monkeypatch.setattr(gfa_environment, "GFAController", FakeController)
+    monkeypatch.setattr(gfa_environment, "GFAGuider", FakeGuider)
     monkeypatch.setattr(gfa_environment, "GFAAstrometry", FakeAstrometry)
     monkeypatch.setattr(gfa_environment, "logger", FakeLogger())
 
@@ -158,12 +146,13 @@ def test_environment_plate(monkeypatch, tmp_path):
     assert env.camera_ids == [1, 2, 3, 4, 5, 6]
     assert isinstance(env.controller, FakeController)
     assert isinstance(env.astrometry, FakeAstrometry)
-    # guider는 위에서 sys.modules에 주입한 FakeGuider가 들어감
+    assert env.guider.save_root == env.astrometry.save_root == env.save_root
     assert isinstance(env.guider, FakeGuider)
 
 
 def test_environment_plate_shutdown(monkeypatch, tmp_path):
     monkeypatch.setattr(gfa_environment, "GFAController", FakeController)
+    monkeypatch.setattr(gfa_environment, "GFAGuider", FakeGuider)
     monkeypatch.setattr(gfa_environment, "GFAAstrometry", FakeAstrometry)
     monkeypatch.setattr(gfa_environment, "logger", FakeLogger())
 
@@ -218,3 +207,17 @@ def test_environment_finder_shutdown(monkeypatch, tmp_path):
     env.shutdown()
 
     assert env.controller.close_camera_calls == [7]
+
+
+@pytest.mark.parametrize("role", ["plate", "finder"])
+def test_create_environment(monkeypatch, tmp_path, role):
+    from unittest.mock import Mock
+
+    constructor = Mock()
+    monkeypatch.setattr(gfa_environment, "GFAEnvironment", constructor)
+    env = gfa_environment.create_environment(role, save_root=str(tmp_path))
+    assert env is constructor.return_value
+    args, kwargs = constructor.call_args
+    assert Path(args[0]).name == "cams.json"
+    assert (args[1] is None) == (role == "finder")
+    assert kwargs == {"role": role, "save_root": str(tmp_path)}

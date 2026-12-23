@@ -2,158 +2,16 @@
 import json
 import math
 import os
-import sys
-import types
-import warnings
 import logging
-from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
-warnings.filterwarnings("ignore", category=DeprecationWarning)
+import kspec_gfa_controller.gfa_guider as mod
 
-# ✅ 다른 테스트들이 kspec_gfa_controller.gfa_guider를 Fake로 바꿔치기할 수 있으므로
-#    우리는 절대 그 모듈명으로 import/재사용하지 않는다.
-UNDER_TEST_FULLNAME = "kspec_gfa_controller.gfa_guider__under_test"
-
-
-def _find_gfa_guider_py() -> Path:
-    repo_root = Path(__file__).resolve().parents[1]
-    candidates = [
-        repo_root / "src" / "kspec_gfa_controller" / "gfa_guider.py",  # src layout
-        repo_root / "kspec_gfa_controller" / "gfa_guider.py",  # non-src layout
-    ]
-    for p in candidates:
-        if p.exists():
-            return p
-    raise RuntimeError(
-        "gfa_guider.py not found. tried:\n" + "\n".join(map(str, candidates))
-    )
-
-
-def _install_fake_scipy_and_photutils():
-    """
-    SciPy ABI 문제 회피용 stub.
-    gfa_guider.py import 단계에서 photutils/scipy가 깨지면 coverage 자체가 불가능해짐.
-    """
-    # ---- fake scipy ----
-    if "scipy" not in sys.modules:
-        fake_scipy = types.ModuleType("scipy")
-        fake_scipy.__path__ = []
-
-        fake_opt = types.ModuleType("scipy.optimize")
-
-        def _curve_fit_unavailable(*args, **kwargs):
-            raise RuntimeError(
-                "scipy.optimize.curve_fit is unavailable in test environment"
-            )
-
-        fake_opt.curve_fit = _curve_fit_unavailable
-
-        fake_nd = types.ModuleType("scipy.ndimage")
-
-        def _maximum_filter_unavailable(*args, **kwargs):
-            raise RuntimeError(
-                "scipy.ndimage.maximum_filter is unavailable in test environment"
-            )
-
-        fake_nd.maximum_filter = _maximum_filter_unavailable
-
-        fake_spatial = types.ModuleType("scipy.spatial")
-
-        class _KDTreeUnavailable:
-            def __init__(self, *a, **k):
-                raise RuntimeError(
-                    "scipy.spatial.KDTree is unavailable in test environment"
-                )
-
-        fake_spatial.KDTree = _KDTreeUnavailable
-
-        sys.modules["scipy"] = fake_scipy
-        sys.modules["scipy.optimize"] = fake_opt
-        sys.modules["scipy.ndimage"] = fake_nd
-        sys.modules["scipy.spatial"] = fake_spatial
-
-        fake_scipy.optimize = fake_opt
-        fake_scipy.ndimage = fake_nd
-        fake_scipy.spatial = fake_spatial
-
-    # ---- fake photutils ----
-    if "photutils" not in sys.modules:
-        fake_photutils = types.ModuleType("photutils")
-        fake_photutils.__path__ = []
-
-        fake_detection = types.ModuleType("photutils.detection")
-
-        def _find_peaks_unavailable(*args, **kwargs):
-            raise RuntimeError(
-                "photutils.detection.find_peaks is unavailable in test environment"
-            )
-
-        fake_detection.find_peaks = _find_peaks_unavailable
-
-        sys.modules["photutils"] = fake_photutils
-        sys.modules["photutils.detection"] = fake_detection
-        fake_photutils.detection = fake_detection
-
-
-def _ensure_pkg_stub(repo_root: Path):
-    """
-    coverage가 'kspec_gfa_controller.*'로 잡히게 하려면,
-    최소한의 패키지 모듈(kspec_gfa_controller)이 sys.modules에 존재해야 함.
-    """
-    if "kspec_gfa_controller" not in sys.modules:
-        pkg = types.ModuleType("kspec_gfa_controller")
-        # src 레이아웃/비-src 둘 다 가능하니 둘 다 넣어둠
-        pkg.__path__ = [
-            str(repo_root / "src" / "kspec_gfa_controller"),
-            str(repo_root / "kspec_gfa_controller"),
-        ]
-        sys.modules["kspec_gfa_controller"] = pkg
-    return sys.modules["kspec_gfa_controller"]
-
-
-def _load_guider_module_force():
-    """
-    gfa_guider.py를 UNDER_TEST_FULLNAME 이름으로 강제 로드.
-    - 다른 테스트가 kspec_gfa_controller.gfa_guider 를 Fake로 바꿔도 영향 없음.
-    - sys.modules에 같은 이름이 있으면 삭제 후 재로딩.
-    """
-    _install_fake_scipy_and_photutils()
-
-    path = _find_gfa_guider_py()
-    repo_root = Path(__file__).resolve().parents[1]
-    _ensure_pkg_stub(repo_root)
-
-    # ✅ 항상 "진짜 파일"을 강제로 로드
-    if UNDER_TEST_FULLNAME in sys.modules:
-        del sys.modules[UNDER_TEST_FULLNAME]
-
-    spec = spec_from_file_location(UNDER_TEST_FULLNAME, str(path))
-    if spec is None or spec.loader is None:
-        pytest.fail(f"Could not create import spec for {path}")
-
-    module = module_from_spec(spec)
-    sys.modules[UNDER_TEST_FULLNAME] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception as e:
-        pytest.fail(f"Failed to import guider module from {path}: {e}")
-
-    return module
-
-
-mod = _load_guider_module_force()
 GFAGuider = mod.GFAGuider
-
-
-def _ensure_mod_os():
-    # gfa_guider.py가 import os를 안했을 수도 있으니 주입
-    if not hasattr(mod, "os"):
-        setattr(mod, "os", os)
 
 
 def _test_logger():
@@ -185,7 +43,12 @@ def guider_config(tmp_path: Path) -> Path:
         },
         "catalog_matching": {
             "tolerance": {"angular_distance": 1.0, "mag_flux_min": 0.1},
-            "fields": {"ra_column": "RA", "dec_column": "DEC", "mag_flux": "FLUX"},
+            "fields": {
+                "ra_column": "RA",
+                "dec_column": "DEC",
+                "mag_flux": "FLUX",
+                "ra_unit": "deg",
+            },
         },
         "settings": {"image_processing": {"pixel_scale": 0.4}},
     }
@@ -219,7 +82,6 @@ def _save_cfg(cfgp: Path, cfg: dict) -> None:
 def test_get_default_config_path_missing_raises(monkeypatch):
     if not hasattr(mod, "_get_default_config_path"):
         pytest.skip("module has no _get_default_config_path()")
-    _ensure_mod_os()
     monkeypatch.setattr(mod.os.path, "isfile", lambda p: False)
     with pytest.raises(FileNotFoundError):
         mod._get_default_config_path()
@@ -228,7 +90,6 @@ def test_get_default_config_path_missing_raises(monkeypatch):
 def test_get_default_config_path_success(monkeypatch):
     if not hasattr(mod, "_get_default_config_path"):
         pytest.skip("module has no _get_default_config_path()")
-    _ensure_mod_os()
     monkeypatch.setattr(mod.os.path, "isfile", lambda p: True)
     p = mod._get_default_config_path()
     norm = os.path.normpath(p)
@@ -347,7 +208,7 @@ def test_astro_to_raw_path_accepts_other_extensions(tmp_path, guider_config, ext
     assert os.path.basename(got) == p.name
 
 
-def test_astro_to_raw_path_selects_latest(tmp_path, guider_config):
+def test_astro_to_raw_path_prefers_exact_match(tmp_path, guider_config):
     cfg = _load_cfg(guider_config)
     raw_dir = tmp_path / "rawtok"
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -368,7 +229,7 @@ def test_astro_to_raw_path_selects_latest(tmp_path, guider_config):
     astro = "astro_D20260121_T171409_40103651_exp5s.fits"
     got = g._astro_to_raw_path(astro)
     assert got is not None
-    assert os.path.basename(got) == p2.name
+    assert os.path.basename(got) == p1.name
 
 
 # -------------------------
@@ -420,29 +281,31 @@ def test_background_returns_subtracted_and_stddev(guider_config):
 
     bg_sub, stddev = g.background(img)
 
-    assert abs(float(np.mean(bg_sub[:, :511]))) < 1.0
-    assert abs(float(np.mean(bg_sub[:, 511:]))) < 1.0
-    assert stddev >= 0.0
+    np.testing.assert_allclose(
+        bg_sub, img.astype(float) - np.mean(img, dtype=float), atol=1e-5
+    )
+    assert stddev == pytest.approx(np.std(img, dtype=float))
 
 
 # -------------------------
 # load_star_catalog branches
 # -------------------------
-def _write_combined_star_fits(path: Path, cols: dict[str, Any]):
+def _write_combined_star_fits(path: Path, cols: dict[str, Any], units=None):
     from astropy.io import fits
 
     col_defs = []
     for name, arr in cols.items():
         arr = np.array(arr)
         fmt = "D" if arr.dtype.kind in ("f",) else "K"
-        col_defs.append(fits.Column(name=name, format=fmt, array=arr))
+        col_defs.append(
+            fits.Column(name=name, format=fmt, array=arr, unit=(units or {}).get(name))
+        )
     hdu1 = fits.BinTableHDU.from_columns(col_defs)
     fits.HDUList([fits.PrimaryHDU(), hdu1]).writeto(path, overwrite=True)
 
 
 def test_load_star_catalog_missing_file_raises(monkeypatch, guider_config):
     g = _mk_guider(guider_config)
-    _ensure_mod_os()
     monkeypatch.setattr(mod.os.path, "exists", lambda p: False)
     with pytest.raises(FileNotFoundError):
         g.load_star_catalog(1.0, 2.0)
@@ -482,7 +345,7 @@ def test_load_star_catalog_missing_columns_raises_keyerror(tmp_path, guider_conf
         g.load_star_catalog(10.0, 20.0)
 
 
-def test_load_star_catalog_ra_hour_auto_converts(tmp_path, guider_config):
+def test_load_star_catalog_small_degrees_from_metadata(tmp_path, guider_config):
     cfg = _load_cfg(guider_config)
     catdir = tmp_path / "cat3"
     catdir.mkdir()
@@ -494,11 +357,13 @@ def test_load_star_catalog_ra_hour_auto_converts(tmp_path, guider_config):
 
     p = catdir / "combined_star.fits"
     _write_combined_star_fits(
-        p, {"RA": [1.0, 2.0], "DEC": [0.0, 0.1], "FLUX": [1.0, 1.0]}
+        p,
+        {"RA": [1.0, 2.0], "DEC": [0.0, 0.1], "FLUX": [1.0, 1.0]},
+        units={"RA": "degrees"},
     )
 
     _, _, _, _, ra_p, _, _ = g.load_star_catalog(10.0, 20.0)
-    assert np.allclose(ra_p, np.array([15.0, 30.0]))
+    assert np.allclose(ra_p, np.array([1.0, 2.0]))
 
 
 def test_load_star_catalog_ra_unit_force_deg_no_convert(tmp_path, guider_config):
@@ -518,6 +383,171 @@ def test_load_star_catalog_ra_unit_force_deg_no_convert(tmp_path, guider_config)
 
     _, _, _, _, ra_p, _, _ = g.load_star_catalog(10.0, 20.0)
     assert np.allclose(ra_p, np.array([1.0, 2.0]))
+
+
+@pytest.mark.parametrize(
+    "configured,metadata,expected",
+    [
+        (None, "deg", [1.0, 2.0]),
+        ("", "degrees", [1.0, 2.0]),
+        ("  ", "degree", [1.0, 2.0]),
+        (None, "hourangle", [15.0, 30.0]),
+        (None, "h", [15.0, 30.0]),
+        (None, "hour", [15.0, 30.0]),
+        ("hour", None, [15.0, 30.0]),
+        (" HOUR ", "deg", [15.0, 30.0]),
+        ("deg", "hour", [1.0, 2.0]),
+        ("deg", "invalid", [1.0, 2.0]),
+        ("deg", None, [1.0, 2.0]),
+    ],
+)
+def test_catalog_ra_unit_sources(guider_config, configured, metadata, expected, caplog):
+    g = _mk_guider(guider_config)
+    g.inpar["catalog_matching"]["fields"]["ra_unit"] = configured
+    _write_combined_star_fits(
+        Path(g._resolve_combined_star_path()),
+        {"RA": [1.0, 2.0], "DEC": [0.0, 0.1], "FLUX": [1.0, 1.0]},
+        units={"RA": metadata},
+    )
+    result = g.load_star_catalog(1.0, 2.0)
+    np.testing.assert_allclose(result[4], expected)
+    np.testing.assert_allclose(result[2], np.radians(expected))
+    assert result[0] == math.radians(1.0)
+    np.testing.assert_allclose(result[5], [0.0, 0.1])
+    if (
+        configured
+        and configured.strip().lower() in {"deg", "hour"}
+        and metadata in {"deg", "hour", "invalid"}
+    ):
+        if configured.strip().lower() != metadata:
+            assert "overrides" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "configured,metadata",
+    [
+        (None, None),
+        ("", None),
+        (None, "unknown"),
+        (None, "rad"),
+        (None, "m"),
+        ("auto", "deg"),
+        ("degg", "deg"),
+        (15, "deg"),
+        (False, "deg"),
+    ],
+)
+def test_catalog_unknown_or_invalid_ra_unit_fails(guider_config, configured, metadata):
+    g = _mk_guider(guider_config)
+    fields = g.inpar["catalog_matching"]["fields"]
+    fields.pop("ra_unit", None)
+    if configured is not None:
+        fields["ra_unit"] = configured
+    _write_combined_star_fits(
+        Path(g._resolve_combined_star_path()),
+        {"RA": [1.0], "DEC": [0.0], "FLUX": [1.0]},
+        units={"RA": metadata},
+    )
+    with pytest.raises(ValueError, match="RA unit|ra_unit"):
+        g.load_star_catalog(1.0, 0.0)
+
+
+@pytest.mark.parametrize("values", [[], [0.0, 23.999, 24.0], [100.0, 200.0]])
+def test_catalog_range_never_determines_unit(guider_config, values):
+    g = _mk_guider(guider_config)
+    g.inpar["catalog_matching"]["fields"].pop("ra_unit")
+    p = Path(g._resolve_combined_star_path())
+    cols = {"RA": values, "DEC": np.zeros(len(values)), "FLUX": np.ones(len(values))}
+    _write_combined_star_fits(p, cols)
+    with pytest.raises(ValueError, match="Cannot determine RA unit"):
+        g.load_star_catalog(0.0, 0.0)
+    _write_combined_star_fits(p, cols, units={"RA": "deg"})
+    np.testing.assert_allclose(g.load_star_catalog(0.0, 0.0)[4], values)
+
+
+@pytest.mark.parametrize(
+    "metadata,override", [("degrees", None), ("degrees", "deg"), (None, "deg")]
+)
+def test_corr_merge_to_guider_wcs(tmp_path, monkeypatch, metadata, override):
+    from astropy.io import fits
+    from astropy.wcs import WCS
+
+    from kspec_gfa_controller import gfa_astrometry as producer
+
+    monkeypatch.setattr(
+        producer, "_get_solve_field_path", lambda env=None: "solve-field"
+    )
+    cfg = json.loads(Path(mod._get_default_config_path()).read_text(encoding="utf-8"))
+    if override is None:
+        cfg["catalog_matching"]["fields"].pop("ra_unit")
+    else:
+        cfg["catalog_matching"]["fields"]["ra_unit"] = override
+    cfgp = tmp_path / "integration.json"
+    _save_cfg(cfgp, cfg)
+    ast = producer.GFAAstrometry(config=str(cfgp), save_root=tmp_path)
+    g = GFAGuider(config=str(cfgp), save_root=tmp_path, logger=_test_logger())
+    corr_files = []
+    for i, ra in enumerate([12.0, 12.001]):
+        fp = Path(ast.temp_dir) / f"{i}.corr"
+        _write_combined_star_fits(
+            fp,
+            {
+                "index_ra": [ra],
+                "index_dec": [-20.0],
+                "FLUX": [1000.0],
+            },
+            units={"index_ra": metadata, "index_dec": metadata},
+        )
+        corr_files.append(str(fp))
+    output = ast.build_combined_star_from_corr(corr_files=corr_files)
+    assert output == g._resolve_combined_star_path()
+    with fits.open(output) as hdul:
+        assert hdul[1].columns["index_ra"].unit == metadata
+        assert hdul[1].columns["index_dec"].unit == metadata
+    result = g.load_star_catalog(12.0, -20.0)
+    np.testing.assert_allclose(result[4], [12.0, 12.001])
+    ra, dec, flux = g.select_stars(*result)
+    np.testing.assert_allclose(ra, [12.0, 12.001])
+    wcs = WCS(naxis=2)
+    wcs.wcs.crval = [12.0, -20.0]
+    wcs.wcs.crpix = [50.0, 50.0]
+    wcs.wcs.cdelt = [-0.4 / 3600, 0.4 / 3600]
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    _, _, x, y = g.radec_to_xy_stars(ra, dec, wcs)
+    expected_x, expected_y = wcs.world_to_pixel_values([12.0, 12.001], [-20.0, -20.0])
+    np.testing.assert_allclose(x, expected_x + 1)
+    np.testing.assert_allclose(y, expected_y + 1)
+    assert np.all((x > 0) & (x < 100))
+    # Exercise the real centroid/WCS/angular-offset calculation at the first
+    # catalog position. Only peak detection is stubbed, as in the guider suite.
+    image = np.zeros((100, 100))
+    image[49, 49] = 1000.0
+    monkeypatch.setattr(
+        mod.pd,
+        "find_peaks",
+        lambda *a, **k: {
+            "x_peak": [20],
+            "y_peak": [20],
+            "peak_value": [1000.0],
+        },
+    )
+    ix, iy, fx, fy = g.radec_to_xy_stars(ra[:1], dec[:1], wcs)
+    dx, dy, peaks, _ = g.cal_centroid_offset(
+        ix,
+        iy,
+        fx,
+        fy,
+        1.0,
+        wcs,
+        flux[:1],
+        1,
+        [],
+        image,
+    )
+    assert peaks == [1000.0]
+    np.testing.assert_allclose([dx, dy], 0.0, atol=1e-8)
+    dx, dy, indices = g.peak_select(dx, dy, peaks)
+    assert g.cal_final_offset(dx, dy, indices) == (0.0, 0.0)
 
 
 # -------------------------
@@ -791,7 +821,7 @@ def test_cal_final_offset_above_threshold_and_trim_minmax(monkeypatch, guider_co
     monkeypatch.setattr(
         mod,
         "sigma_clip",
-        lambda distances, sigma, maxiters: FakeClipped(len(distances)),
+        lambda distances, sigma, maxiters, masked: FakeClipped(len(distances)),
     )
 
     dxp = np.array([2.0, 2.0, 2.0, 2.0, 2.0, 10.0])
@@ -830,7 +860,7 @@ def test_cal_seeing_save_fails_still_returns_value(monkeypatch, guider_config):
         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("disk full")),
     )
 
-    def fake_curve_fit(func, xy, z, p0):
+    def fake_curve_fit(func, xy, z, p0, maxfev):
         params = np.array([100.0, 5.0, 5.0, 2.0, 0.0])
         cov = np.eye(5)
         return params, cov
@@ -874,7 +904,7 @@ def test_cal_seeing_success_writeto_ok(monkeypatch, guider_config):
 
     monkeypatch.setattr(mod.fits, "writeto", fake_writeto, raising=True)
 
-    def fake_curve_fit(func, xy, z, p0):
+    def fake_curve_fit(func, xy, z, p0, maxfev):
         params = np.array([100.0, 5.0, 5.0, 1.5, 0.0])
         cov = np.eye(5)
         return params, cov
@@ -963,7 +993,7 @@ def test_exe_cal_all_skipped_raw_match_returns_nan(tmp_path, guider_config):
     assert math.isnan(fdx) and math.isnan(fdy) and math.isnan(fwhm)
 
 
-def test_exe_cal_loop_error_raises_runtimeerror(tmp_path, guider_config, monkeypatch):
+def test_exe_cal_skips_broken_pair(tmp_path, guider_config, monkeypatch):
     cfg = _load_cfg(guider_config)
     final_dir = tmp_path / "final3"
     raw_dir = tmp_path / "raw3"
@@ -997,11 +1027,13 @@ def test_exe_cal_loop_error_raises_runtimeerror(tmp_path, guider_config, monkeyp
         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")),
     )
 
-    with pytest.raises(RuntimeError):
-        g.exe_cal()
+    assert np.isnan(g.exe_cal()).all()
 
 
-def test_exe_cal_success_minimal_flow(tmp_path, guider_config, monkeypatch):
+@pytest.mark.parametrize(
+    "outcome", ["success", "no_stars", "no_peaks", "peak_error", "offset_error"]
+)
+def test_exe_cal_flow(tmp_path, guider_config, monkeypatch, outcome):
     cfg = _load_cfg(guider_config)
     final_dir = tmp_path / "final4"
     raw_dir = tmp_path / "raw4"
@@ -1086,5 +1118,100 @@ def test_exe_cal_success_minimal_flow(tmp_path, guider_config, monkeypatch):
     monkeypatch.setattr(g, "cal_final_offset", lambda dxp, dyp, pindp: (1.23, 4.56))
     monkeypatch.setattr(g, "cal_seeing", lambda cutouts: 0.78)
 
+    if outcome == "no_stars":
+        monkeypatch.setattr(g, "select_stars", lambda *args: ([], [], []))
+    elif outcome == "no_peaks":
+        monkeypatch.setattr(g, "peak_select", lambda *args: ([], [], []))
+    elif outcome in ("peak_error", "offset_error"):
+
+        def fail(*args):
+            raise RuntimeError("no reliable measurements")
+
+        monkeypatch.setattr(
+            g, "peak_select" if outcome == "peak_error" else "cal_final_offset", fail
+        )
     fdx, fdy, fwhm = g.exe_cal()
+    if outcome != "success":
+        assert np.isnan([fdx, fdy, fwhm]).all()
+        return
     assert fdx == 1.23 and fdy == 4.56 and fwhm == 0.78
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "zero_noise",
+        "nonfinite_position",
+        "empty_cutout",
+        "bad_peak",
+        "edge_peak",
+        "empty_core",
+        "bad_wcs",
+        "wrong_dimension",
+    ],
+)
+def test_centroid_invalid_measurements(guider_config, monkeypatch, case):
+    g = _mk_guider(guider_config)
+    g.boxsize = 8
+    image = np.ones((32, 32))
+    if case == "empty_cutout":
+        image[:] = np.nan
+    if case == "empty_core":
+        image[13:18, 13:18] = np.nan
+    if case == "wrong_dimension":
+        image = image.ravel()
+
+    class InvalidWCS:
+        def pixel_to_world_values(self, x, y):
+            return np.nan, np.nan
+
+    peak = {
+        "x_peak": [np.nan if case == "bad_peak" else 4],
+        "y_peak": [4],
+        "peak_value": [10.0],
+    }
+    monkeypatch.setattr(mod.pd, "find_peaks", lambda *a, **kw: peak)
+    x = np.array([5.0 if case == "edge_peak" else 16.0])
+    if case == "edge_peak":
+        peak["x_peak"] = [0.0]
+    args = dict(
+        dra=x,
+        ddec=x,
+        dra_f=np.array([np.nan]) if case == "nonfinite_position" else x,
+        ddec_f=x,
+        stddev=0 if case == "zero_noise" else 1,
+        wcs=InvalidWCS(),
+        fluxn=np.array([10.0]),
+        file_counter=1,
+        cutoutn_stack=[],
+        image_data=image,
+    )
+    if case == "wrong_dimension":
+        with pytest.raises(ValueError, match="2D"):
+            g.cal_centroid_offset(**args)
+        return
+    dx, dy, peaks, _ = g.cal_centroid_offset(**args)
+    assert (dx, dy, peaks) == ([0.0], [0.0], [-1.0])
+
+
+def test_real_gaussian_seeing(guider_config):
+    g = _mk_guider(guider_config)
+    y, x = np.indices((21, 21))
+    image = 3 + 50 * np.exp(-((x - 10) ** 2 + (y - 10) ** 2) / 8)
+    assert g.cal_seeing([image]) == pytest.approx(
+        2 * np.sqrt(8 * np.log(2)) * g.pixel_scale
+    )
+
+
+@pytest.mark.parametrize("sigma", [0, np.nan])
+def test_seeing_invalid_sigma(guider_config, monkeypatch, sigma):
+    g = _mk_guider(guider_config)
+
+    def fit(func, xy, z, **kwargs):
+        assert np.isfinite(z).all()
+        return [1, 2, 2, sigma, 0], None
+
+    monkeypatch.setattr(mod, "curve_fit", fit)
+    image = np.ones((5, 5))
+    image[0, 0] = np.inf
+    assert math.isnan(g.cal_seeing([image]))

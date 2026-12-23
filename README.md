@@ -41,3 +41,46 @@ git clone https://github.com/mmingyeong/kspec_gfa_controller.git
 ## Notes
 
 This project uses pypylon as the middleware to communicate with Basler cameras and is designed to interface with the K-SPEC ICS through a minimal, unified set of operations.
+
+### Catalog RA units
+
+`catalog_matching.fields.ra_unit` explicitly overrides the catalog RA unit:
+use `"deg"` for decimal degrees or `"hour"` for decimal hours (converted by 15).
+The shipped configuration sets `"deg"`, matching the Astrometry.net catalogs,
+including older `combined_star.fits` files without column units.
+
+If the key is omitted, `null`, or blank, the guider requires the selected RA
+column's FITS `TUNIT`: `deg`/`degree`/`degrees` or
+`h`/`hr`/`hour`/`hours`/`hourangle` (case insensitive). Missing or unsupported
+metadata raises an error; invalid nonblank configuration also raises an error.
+RA numeric ranges never determine units. An explicit override can correct bad
+metadata; conflicting metadata produces a warning. DEC remains in degrees.
+For an external hour catalog, set `"hour"` or remove the default override and
+supply hour-angle column metadata.
+
+The acquisition path (`gfa_actions`/`gfa_controller` → `gfa_img`) stores supplied
+RA/DEC in raw image headers without conversion. `GFAAstrometry.astrometry_raw`
+passes those values to `solve-field`, which writes `.corr` and a solved `.new`
+image (renamed `astro_*.fits`). The repository's 18 observation `.corr` files
+label `index_ra`, `field_ra`, and their DEC columns as `degrees`; the solved
+WCS uses `CUNIT1=CUNIT2='deg'`. Raw-header sexagesimal RA is a separate input
+convention: session comparison parses numeric RA as degrees and sexagesimal RA
+as hour angle. `gfa_getcrval` also forwards the raw-header coordinates to the
+solver and returns solved CRVAL values.
+
+`ensure_astrometry_ready` normally merges this run's `.corr` files, with
+existing-file glob/rebuild paths for reuse. `build_combined_star_from_corr`
+now carries the original `TUNIT` strings through the table merge and writes
+them back to the output HDU (wrapping the data array alone discarded them).
+This also preserves nonstandard solver labels such as `degrees` and `pixels`.
+It rejects differing column units
+before stacking; normalize inconsistent inputs before merging. The guider
+loads decimal RA into degrees, uses radians for angular selection, projects
+degrees through the solved WCS, and derives offsets in arcseconds. Catalog
+`ra_unit` affects only catalog RA, not raw headers, DEC, or solved WCS.
+
+For existing observation configurations with no `ra_unit` and a unitless merged
+catalog, explicitly add `"ra_unit": "deg"` under `catalog_matching.fields`, or
+rebuild the catalog from the original degree-labelled `.corr` files. Rebuild
+explicitly when reusing existing astrometry outputs (`star_catalog_force=True`);
+ordinary reuse does not automatically regenerate the catalog.

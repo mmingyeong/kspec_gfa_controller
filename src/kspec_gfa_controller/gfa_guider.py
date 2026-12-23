@@ -10,7 +10,7 @@
 #   inpar["paths"]["directories"]["star_catalog"] (dir OR file path).
 # - No longer hardcodes "img/combined_star.fits".
 # - Adds robust catalog path resolution + helpful diagnostics.
-# - Keeps RA hour->deg heuristic/override.
+# - Resolves catalog RA units from explicit config or FITS column metadata.
 
 import os
 import sys
@@ -345,9 +345,10 @@ class GFAGuider:
         - No longer uses hardcoded "img/combined_star.fits".
 
         RA unit handling:
-        - If catalog RA looks like hours (0~24), convert to degrees by *15.
-        - Or force via config:
-            inpar["catalog_matching"]["fields"]["ra_unit"] in {"deg","hour"}
+        - Explicit fields.ra_unit ("deg" or "hour") overrides FITS TUNIT.
+        - Otherwise use the selected RA column's TUNIT; unknown/missing units fail.
+        - Never infer units from numeric ranges. Returned RA/DEC are degrees;
+          matching coordinates are radians, and CRVAL1/CRVAL2 are degrees.
         """
         star_catalog_path = self._resolve_combined_star_path()
 
@@ -397,29 +398,11 @@ class GFAGuider:
             ra_p = np.array(data[ra_col], dtype=float)
             dec_p = np.array(data[dec_col], dtype=float)
             flux = np.array(data[flux_col], dtype=float)
+            fits_ra_unit = hdul[1].columns[ra_col].unit
 
-        # -------------------------
-        # ✅ RA unit handling (hour -> deg)
-        # -------------------------
-        fields_cfg = self.inpar.get("catalog_matching", {}).get("fields", {})
-        ra_unit = (
-            (fields_cfg.get("ra_unit", "") or "").strip().lower()
-        )  # "deg" or "hour" or ""
-
-        ra_min = float(np.nanmin(ra_p)) if ra_p.size else float("nan")
-        ra_max = float(np.nanmax(ra_p)) if ra_p.size else float("nan")
-
-        looks_like_hours = (ra_p.size > 0) and (ra_max <= 24.0) and (ra_min >= -0.1)
-
-        if ra_unit == "hour" or (ra_unit == "" and looks_like_hours):
-            self.logger.info(
-                f"[catalog] RA appears to be in HOURS (min={ra_min:.3f}, max={ra_max:.3f}) -> converting RA*15 to degrees."
-            )
+        ra_unit = self._resolve_catalog_ra_unit(fits_ra_unit, ra_col)
+        if ra_unit == "hour":
             ra_p = ra_p * 15.0
-        else:
-            self.logger.debug(
-                f"[catalog] RA treated as DEGREES (min={ra_min:.3f}, max={ra_max:.3f}), ra_unit='{ra_unit or 'auto'}'"
-            )
 
         # Convert to radians for matching
         ra1_rad = math.radians(crval1)
@@ -431,6 +414,45 @@ class GFAGuider:
             f"Star catalog loaded with {len(ra_p)} stars from {star_catalog_path}."
         )
         return ra1_rad, dec1_rad, ra2_rad, dec2_rad, ra_p, dec_p, flux
+
+    def _resolve_catalog_ra_unit(self, fits_unit, ra_col: str) -> str:
+        """Resolve decimal RA units without guessing from values or column names."""
+        fields = self.inpar.get("catalog_matching", {}).get("fields", {})
+        configured = fields.get("ra_unit")
+        if configured is not None and not isinstance(configured, str):
+            raise ValueError("catalog_matching.fields.ra_unit must be 'deg' or 'hour'.")
+        override = (configured or "").strip().lower()
+        if override and override not in {"deg", "hour"}:
+            raise ValueError(
+                f"Invalid catalog_matching.fields.ra_unit={configured!r}; "
+                "use 'deg' or 'hour', or omit it to use FITS TUNIT."
+            )
+
+        # Astrometry.net writes 'degrees', rather than the standard FITS 'deg'.
+        # 'h'/'hour' in an RA column denotes decimal hours of right ascension.
+        aliases = {
+            "deg": "deg", "degree": "deg", "degrees": "deg",
+            "h": "hour", "hr": "hour", "hour": "hour",
+            "hours": "hour", "hourangle": "hour",
+        }
+        metadata = aliases.get((fits_unit or "").strip().lower())
+        if override:
+            if fits_unit and metadata != override:
+                self.logger.warning(
+                    f"[catalog] fields.ra_unit={override!r} overrides "
+                    f"RA column {ra_col!r} TUNIT={fits_unit!r}."
+                )
+            unit, source = override, "catalog_matching.fields.ra_unit"
+        elif metadata:
+            unit, source = metadata, f"FITS TUNIT ({fits_unit!r})"
+        else:
+            raise ValueError(
+                f"Cannot determine RA unit for column {ra_col!r}: TUNIT={fits_unit!r}. "
+                "Set catalog_matching.fields.ra_unit to 'deg' or 'hour', "
+                "or supply a supported FITS column unit. Numeric ranges are ambiguous."
+            )
+        self.logger.info(f"[catalog] RA unit={unit}, source={source}; output=degrees.")
+        return unit
 
     def select_stars(
         self,

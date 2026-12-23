@@ -60,6 +60,7 @@
     "catalog_matching": {
         "fields": {
             "ra_column": "index_ra",
+            "ra_unit": "deg",
             "dec_column": "index_dec",
             "mag_flux": "FLUX"
         },

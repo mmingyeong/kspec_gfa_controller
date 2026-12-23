@@ -410,3 +410,64 @@ def test_hot_pixel_removal_keep_dtype_integer_roundtrip():
     assert out.dtype == np.uint16
     # 주변 median=0 => 치환되면 0
     assert out[2, 2] == 0
+
+
+@pytest.mark.parametrize(
+    "data,reason",
+    [
+        ([], "empty"),
+        (np.zeros(3), "must be 2D"),
+        ([np.ones((4, 4)), np.ones((6, 6))], "size mismatch"),
+    ],
+)
+def test_invalid_fits_frames(tmp_path, logger, data, reason):
+    with pytest.raises(ValueError, match=reason):
+        GFAImage(logger=logger).save_fits(
+            data, "invalid", exptime=1, output_directory=str(tmp_path)
+        )
+
+
+def test_combine_by_camera(tmp_path, logger):
+    img = GFAImage(logger=logger)
+    dest = tmp_path / "out"
+    for name, value in [
+        ("a_40103651_x.fit", 2),
+        ("b_40103651_x.fts", 6),
+        ("c_40103651_combined.fits", 99),
+        ("d_40103667_x.fits", 8),
+    ]:
+        fits.writeto(tmp_path / name, np.full((4, 4), value, dtype=np.float32))
+    (tmp_path / "notes.txt").touch()
+    paths = img.combine_fits_by_camera(str(tmp_path), str(dest))
+    assert len(paths) == 2
+    for path, cam, count, value in zip(paths, ["40103651", "40103667"], [2, 1], [4, 8]):
+        data, header = fits.getdata(path, header=True)
+        np.testing.assert_array_equal(data, value)
+        assert header["CAMID"] == cam and header["NCOMB"] == count
+        assert header["COMBINE"] == "SIGMA_MEAN"
+    fits.writeto(tmp_path / "e_40103651_x.fits", np.ones((5, 4)))
+    with pytest.raises(ValueError, match="40103651: image size mismatch"):
+        img.combine_fits_by_camera(str(tmp_path), str(dest))
+
+
+def test_png_flat_16bit_and_invalid_scale(tmp_path, logger, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    img = GFAImage(logger=logger)
+    img.save_png(np.ones((6, 6)), "flat16", bit_depth=16)
+    with Image.open("flat16.png") as png:
+        assert png.getextrema() == (0, 0)
+    monkeypatch.setattr(mod.ZScaleInterval, "get_limits", lambda self, data: (1, 1))
+    img.save_png(np.arange(36).reshape(6, 6), "fallback")
+    with Image.open("fallback.png") as png:
+        assert png.getextrema() == (0, 255)
+
+
+def test_fits_write_failure(tmp_path, logger, monkeypatch):
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(fits.HDUList, "writeto", fail)
+    with pytest.raises(OSError, match="disk full"):
+        GFAImage(logger=logger).save_fits(
+            np.ones((5, 5)), "full", exptime=1, output_directory=str(tmp_path)
+        )

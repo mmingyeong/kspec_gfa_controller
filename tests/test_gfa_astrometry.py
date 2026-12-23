@@ -132,7 +132,9 @@ def test_init_creates_expected_paths(tmp_path, monkeypatch):
 
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     assert Path(ast.dir_path).exists()
     assert Path(ast.temp_dir).exists()
@@ -153,7 +155,9 @@ def test_solve_field_missing_raises(tmp_path, monkeypatch):
 
     # __init__ 안에서 _resolve_solve_field_path 호출하므로 여기서 바로 예외 기대
     with pytest.raises(FileNotFoundError):
-        GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+        GFAAstrometry(
+            save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+        )
 
 
 # -------------------------
@@ -164,7 +168,9 @@ def test_astrometry_raw_input_missing_raises(tmp_path, monkeypatch):
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     with pytest.raises(FileNotFoundError):
         ast.astrometry_raw(str(tmp_path / "nope.fits"))
@@ -175,7 +181,9 @@ def test_astrometry_raw_new_not_created_raises_runtimeerror(tmp_path, monkeypatc
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     raw_dir = Path(ast.dir_path)
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -204,7 +212,9 @@ def test_astrometry_raw_success_reads_crval_and_moves_and_writes_header(
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     raw_dir = Path(ast.dir_path)
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -262,7 +272,9 @@ def test_astrometry_raw_header_read_failure_raises(tmp_path, monkeypatch):
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     raw_dir = Path(ast.dir_path)
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -300,7 +312,9 @@ def test_build_combined_star_from_corr_no_files_raises(tmp_path, monkeypatch):
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     monkeypatch.setattr(
         "kspec_gfa_controller.gfa_astrometry.glob.glob", lambda *a, **k: []
@@ -315,7 +329,9 @@ def test_build_combined_star_from_corr_reads_and_writes(tmp_path, monkeypatch):
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     # corr 2개 생성
     c1 = Path(ast.temp_dir) / "a.corr"
@@ -339,6 +355,49 @@ def test_build_combined_star_from_corr_reads_and_writes(tmp_path, monkeypatch):
         assert len(hdul[1].data) == 3
 
 
+@pytest.mark.parametrize("second_unit", ["hour", None])
+def test_build_combined_star_rejects_conflicting_units(
+    tmp_path, monkeypatch, second_unit
+):
+    cfgp = tmp_path / "cfg.json"
+    _write_config(cfgp, tmp_path)
+    _patch_solve_field_ok(monkeypatch)
+    ast = GFAAstrometry(save_root=cfgp.parent, config=str(cfgp))
+    paths = []
+    for i, unit in enumerate(["deg", second_unit]):
+        path = Path(ast.temp_dir) / f"{i}.corr"
+        column = fits.Column(name="index_ra", format="D", array=[1.0], unit=unit)
+        fits.BinTableHDU.from_columns([column]).writeto(path)
+        paths.append(str(path))
+    with pytest.raises(ValueError, match="Conflicting corr units.*index_ra"):
+        ast.build_combined_star_from_corr(corr_files=paths)
+    assert not Path(ast.combined_star_path).exists()
+
+
+def test_observation_corr_units_and_values_survive_merge(tmp_path, monkeypatch):
+    cfgp = tmp_path / "cfg.json"
+    _write_config(cfgp, tmp_path)
+    _patch_solve_field_ok(monkeypatch)
+    ast = GFAAstrometry(save_root=cfgp.parent, config=str(cfgp))
+    root = Path(gfa_astrometry.__file__).parent / "img" / "tempfiles"
+    paths = sorted(root.glob("**/*.corr"))[:2]
+    assert len(paths) == 2
+    output = ast.build_combined_star_from_corr(corr_files=[str(p) for p in paths])
+    with fits.open(paths[0]) as first, fits.open(paths[1]) as second, fits.open(
+        output
+    ) as merged:
+        for column in first[1].columns:
+            assert merged[1].columns[column.name].unit == column.unit
+            np.testing.assert_array_equal(
+                merged[1].data[column.name],
+                np.concatenate(
+                    [first[1].data[column.name], second[1].data[column.name]]
+                ),
+            )
+        assert merged[1].columns["index_ra"].unit == "degrees"
+        assert merged[1].columns["index_dec"].unit == "degrees"
+
+
 def test_build_combined_star_from_corr_all_bad_raises_runtimeerror(
     tmp_path, monkeypatch
 ):
@@ -346,7 +405,9 @@ def test_build_combined_star_from_corr_all_bad_raises_runtimeerror(
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     bad = Path(ast.temp_dir) / "x.corr"
     Path(ast.temp_dir).mkdir(parents=True, exist_ok=True)
@@ -364,7 +425,9 @@ def test_rm_tempfiles_exception_is_caught(tmp_path, monkeypatch):
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     def boom_rmtree(p):
         raise RuntimeError("rmtree failed")
@@ -383,7 +446,9 @@ def test_delete_all_files_in_dir_counts_only_files(tmp_path, monkeypatch):
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     d = tmp_path / "delme"
     d.mkdir()
@@ -403,7 +468,9 @@ def test_delete_all_files_in_dir_dir_missing_returns_zero(tmp_path, monkeypatch)
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
     assert ast.delete_all_files_in_dir(str(tmp_path / "no_such_dir")) == 0
 
 
@@ -412,7 +479,9 @@ def test_delete_all_files_in_dir_remove_exception_is_caught(tmp_path, monkeypatc
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     d = tmp_path / "delerr"
     d.mkdir()
@@ -435,7 +504,9 @@ def test_clear_raw_files_calls_delete(tmp_path, monkeypatch):
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     called = {"n": 0}
 
@@ -457,7 +528,9 @@ def test_preproc_no_files_warns_and_returns(tmp_path, monkeypatch):
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     # input_files=None 이면 dir_path에서 찾는데, 비어있으니 warning branch
     res, corr_ok = ast.preproc(input_files=None)
@@ -470,7 +543,9 @@ def test_preproc_runs_astrometry_raw_and_collects_corr_ok(tmp_path, monkeypatch)
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
     raw_dir = Path(ast.dir_path)
     raw_dir.mkdir(parents=True, exist_ok=True)
 
@@ -505,7 +580,9 @@ def test_ensure_astrometry_ready_reuses_existing_outputs(tmp_path, monkeypatch):
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     # 기존 astro_*.fits 만들어두기 + header RA/DEC 넣기 (세션 체크가 있으면 통과시키기 위함)
     out = Path(ast.final_astrometry_dir) / "astro_x.fits"
@@ -611,7 +688,9 @@ def test_resolve_solve_field_path_caches_and_only_recomputes_on_change(
 
     # ✅ init 전에 env를 sf1로 세팅해둬야 DEFAULT_SOLVE_FIELD를 안 탄다
     monkeypatch.setenv("ASTROMETRY_SOLVE_FIELD", str(sf1))
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     # init 과정에서 1회는 호출됨
     assert calls["n"] >= 1
@@ -633,40 +712,13 @@ def test_resolve_solve_field_path_caches_and_only_recomputes_on_change(
 # -------------------------
 # RA/DEC parsing + angular separation
 # -------------------------
-def test_parse_radec_to_deg_numeric_and_sexagesimal(tmp_path, monkeypatch):
-    cfgp = tmp_path / "cfg.json"
-    cfgp.write_text(
-        """
-        {
-          "paths": {"directories": {"raw_images": "raw", "temp_files": "temp", "final_astrometry_images": "final", "star_catalog": "stars.fits"}},
-          "settings": {"cpu": {"limit": 2}},
-          "astrometry": {"scale_range": [0.1, 2.0], "radius": 1.0}
-        }
-        """.strip(),
-        encoding="utf-8",
-    )
-
-    # solve-field path patch
-    sf = tmp_path / "solve-field"
-    sf.write_text("x", encoding="utf-8")
-    monkeypatch.setattr(
-        gfa_astrometry.Path, "exists", lambda self: self == sf, raising=True
-    )
-    monkeypatch.setattr(gfa_astrometry.os, "access", lambda p, mode: True, raising=True)
-    monkeypatch.setenv("ASTROMETRY_SOLVE_FIELD", str(sf))
-
-    ast = GFAAstrometry(config=str(cfgp), logger=gfa_astrometry._get_default_logger())
-
+def test_parse_radec_to_deg_numeric_and_sexagesimal(local_solver):
+    ast = local_solver
     # numeric
     ra, dec = ast._parse_radec_to_deg("10.0", "-20.0")
     assert ra == 10.0
     assert dec == -20.0
 
-    # sexagesimal (hourangle/deg) - Windows CI에서 astropy ply 인코딩 문제 회피
-    if os.name == "nt":
-        pytest.skip(
-            "Astropy angle parser can fail on Windows runners due to encoding (cp1252) issues."
-        )
     ra2, dec2 = ast._parse_radec_to_deg("01:00:00", "+00:00:00")
     assert abs(ra2 - 15.0) < 1e-6
     assert abs(dec2 - 0.0) < 1e-6
@@ -698,7 +750,11 @@ def test_ensure_astrometry_ready_reuse_skips_preproc_and_can_force_star_catalog(
     monkeypatch.setattr(gfa_astrometry.os, "access", lambda p, mode: True, raising=True)
     monkeypatch.setenv("ASTROMETRY_SOLVE_FIELD", str(sf))
 
-    ast = GFAAstrometry(config=str(cfgp), logger=gfa_astrometry._get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent,
+        config=str(cfgp),
+        logger=gfa_astrometry._get_default_logger(),
+    )
 
     # 기존 astro output 생성(헤더 RA/DEC 포함)
     out = Path(ast.final_astrometry_dir) / "astro_exist.fits"
@@ -747,7 +803,9 @@ def test_ensure_astrometry_ready_session_mismatch_deletes_old_and_runs_preproc(
     _write_config(cfgp, tmp_path)
     _patch_solve_field_ok(monkeypatch)
 
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     # 기존 astro output (내용은 아무거나 OK)
     old1 = Path(ast.final_astrometry_dir) / "astro_old1.fits"
@@ -811,7 +869,11 @@ def test_preproc_existing_outputs_and_run_missing_only_false_skips(
     monkeypatch.setattr(gfa_astrometry.os, "access", lambda p, mode: True, raising=True)
     monkeypatch.setenv("ASTROMETRY_SOLVE_FIELD", str(sf))
 
-    ast = GFAAstrometry(config=str(cfgp), logger=gfa_astrometry._get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent,
+        config=str(cfgp),
+        logger=gfa_astrometry._get_default_logger(),
+    )
 
     # input raw 하나
     raw = Path(ast.dir_path) / "r1.fits"
@@ -847,7 +909,9 @@ def test_preproc_runs_only_missing_outputs(tmp_path, monkeypatch):
     )
 
     _patch_solve_field_ok(monkeypatch)  # 여기선 resolver만 우회해도 OK
-    ast = GFAAstrometry(config=str(cfgp), logger=_get_default_logger())
+    ast = GFAAstrometry(
+        save_root=cfgp.parent, config=str(cfgp), logger=_get_default_logger()
+    )
 
     raw_dir = Path(ast.dir_path)
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -892,3 +956,101 @@ def test_preproc_runs_only_missing_outputs(tmp_path, monkeypatch):
     assert called["paths"] == ["b.fits"]
     assert len(res) == 1
     assert len(corr_ok) == 1
+
+
+@pytest.fixture
+def local_solver(tmp_path, monkeypatch):
+    config = tmp_path / "config.json"
+    _write_config(config, tmp_path)
+    monkeypatch.setattr(
+        GFAAstrometry, "_resolve_solve_field_path", lambda self, log: None
+    )
+    return GFAAstrometry(config=str(config), save_root=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "corr,fallback", [(["a.corr"], False), ([], True), ([], False)]
+)
+def test_new_solution_catalog_sources(local_solver, monkeypatch, corr, fallback):
+    ast = local_solver
+    output = Path(ast.final_astrometry_dir) / "astro_new.fits"
+    calls = []
+
+    def solve(**kwargs):
+        output.touch()
+        return [str(output)], corr
+
+    monkeypatch.setattr(ast, "preproc", solve)
+    monkeypatch.setattr(
+        ast,
+        "build_combined_star_from_corr",
+        lambda corr_files: calls.append(corr_files),
+    )
+    result = ast.ensure_astrometry_ready(
+        build_star_catalog=True, fallback_glob_on_empty_corr_ok=fallback
+    )
+    assert result == [str(output)]
+    assert calls == ([corr] if corr else [None] if fallback else [])
+
+
+def test_missing_solution(local_solver, monkeypatch):
+    monkeypatch.setattr(local_solver, "preproc", lambda **kwargs: ([], []))
+    with pytest.raises(RuntimeError, match="outputs not found"):
+        local_solver.ensure_astrometry_ready()
+
+
+def test_reuse_without_coordinates(local_solver, monkeypatch):
+    ast = local_solver
+    output = Path(ast.final_astrometry_dir) / "astro_old.fits"
+    gfa_astrometry.fits.writeto(output, np.ones((3, 3)))
+    assert ast._get_reference_radec_from_inputs([]) is None
+    assert ast._get_reference_radec_from_astro_outputs([]) is None
+    assert ast._get_reference_radec_from_astro_outputs(["missing.fits"]) is None
+    with pytest.raises(KeyError, match="RA/DEC"):
+        ast._read_radec_from_header(str(output))
+
+    def fail(corr_files):
+        raise OSError("catalog unavailable")
+
+    monkeypatch.setattr(ast, "build_combined_star_from_corr", fail)
+    assert ast.ensure_astrometry_ready(
+        build_star_catalog=True, star_catalog_force=True
+    ) == [str(output)]
+
+
+def test_catalog_cleanup_with_bad_inputs(local_solver, tmp_path):
+    good = tmp_path / "valid.corr"
+    bad = tmp_path / "empty.corr"
+    fits.writeto(bad, np.ones((3, 3)))
+    table = fits.BinTableHDU.from_columns(
+        [fits.Column(name="RA", format="D", array=[42.0])]
+    )
+    table.writeto(good)
+    result = local_solver.build_combined_star_from_corr(
+        [str(good), str(bad), str(tmp_path / "missing.corr")], cleanup=True, min_rows=2
+    )
+    np.testing.assert_array_equal(fits.getdata(result)["RA"], [42.0])
+    assert not good.exists() and not bad.exists()
+
+
+@pytest.mark.parametrize("missing_only", [True, False])
+def test_preproc_completed_field(local_solver, missing_only):
+    (Path(local_solver.dir_path) / "a.fits").touch()
+    (Path(local_solver.final_astrometry_dir) / "astro_a.fits").touch()
+    assert local_solver.preproc(run_missing_only=missing_only) == ([], [])
+
+
+def test_preproc_keeps_successful_solutions(local_solver, monkeypatch, tmp_path):
+    good = tmp_path / "a.fits"
+    bad = tmp_path / "b.fits"
+    corr = tmp_path / "a.corr"
+    corr.touch()
+    solution = (12.0, -1.0, "astro_a.fits", str(corr))
+
+    def solve(path):
+        if Path(path) == bad:
+            raise OSError("bad input")
+        return solution
+
+    monkeypatch.setattr(local_solver, "astrometry_raw", solve)
+    assert local_solver.preproc([good, bad]) == ([solution], [str(corr)])

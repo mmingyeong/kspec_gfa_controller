@@ -471,20 +471,22 @@ async def test_configure_and_grab_ftd_override_used(controller):
 # grabone() / grab()
 # -------------------------
 @pytest.mark.asyncio
-async def test_grabone_camera_not_opened_returns_timeout_list(controller):
+async def test_grabone_camera_not_opened_returns_timeout(controller):
     controller.open_cameras.clear()
-    assert await controller.grabone(CamNum=1, ExpTime=1.0, Binning=1) == [1]
+    out = await controller.grabone(CamNum=1, ExpTime=1.0, Binning=1)
+    assert out == dict(cam_num=1, serial=None, image=None, timeout=True)
 
 
 @pytest.mark.asyncio
-async def test_grabone_uses_config_params_and_success_returns_empty(controller):
+async def test_grabone_uses_config_params_and_success_returns_image(controller):
     cam = FakeInstantCamera(object(), open_state=True, raise_timeout=False)
     controller.open_cameras["Cam1"] = cam
 
     out = await controller.grabone(
         CamNum=1, ExpTime=1.0, Binning=1, packet_size=None, ipd=None
     )
-    assert out == []
+    assert out["cam_num"] == 1 and out["serial"] == "SERIAL123"
+    assert out["timeout"] is False and out["image"] is not None
 
 
 @pytest.mark.asyncio
@@ -498,7 +500,7 @@ async def test_grabone_configure_returns_none_marks_timeout(controller, monkeypa
     monkeypatch.setattr(controller, "configure_and_grab", fake_configure_and_grab)
 
     out = await controller.grabone(CamNum=1, ExpTime=1.0, Binning=1)
-    assert out == [1]
+    assert out == dict(cam_num=1, serial="SERIAL123", image=None, timeout=True)
 
 
 @pytest.mark.asyncio
@@ -514,7 +516,7 @@ async def test_grabone_configure_raises_exception_marks_timeout(
     monkeypatch.setattr(controller, "configure_and_grab", boom)
 
     out = await controller.grabone(CamNum=1, ExpTime=1.0, Binning=1)
-    assert out == [1]
+    assert out == dict(cam_num=1, serial="SERIAL123", image=None, timeout=True)
 
 
 @pytest.mark.asyncio
