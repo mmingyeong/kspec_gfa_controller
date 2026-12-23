@@ -5,6 +5,7 @@
 [![Documentation Status](https://readthedocs.org/projects/kspec-gfa/badge/?version=latest)](https://kspec-gfa.readthedocs.io/en/latest/?badge=latest)
 [![codecov](https://codecov.io/github/mmingyeong/kspec_gfa_controller/graph/badge.svg?token=DDBX989XZ2)](https://codecov.io/github/mmingyeong/kspec_gfa_controller)
 [![tests](https://github.com/mmingyeong/kspec_gfa_controller/actions/workflows/tests.yml/badge.svg)](https://github.com/mmingyeong/kspec_gfa_controller/actions/workflows/tests.yml)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25557482.svg)](https://doi.org/10.5281/zenodo.25557482)
 
 # kspec_gfa_controller
 
