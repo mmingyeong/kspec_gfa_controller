@@ -231,12 +231,10 @@ class GFAImage:
 
             if bit_depth == 8:
                 out = np.zeros_like(img, dtype=np.uint8)
-                mode = "L"
             else:
                 out = np.zeros_like(img, dtype=np.uint16)
-                mode = "I;16"
 
-            Image.fromarray(out, mode=mode).save(filepath)
+            Image.fromarray(out).save(filepath)
             return
 
         # =====================================================
@@ -274,15 +272,13 @@ class GFAImage:
 
         if bit_depth == 8:
             img = (img * 255).astype(np.uint8)
-            mode = "L"
         else:
             img = (img * 65535).astype(np.uint16)
-            mode = "I;16"
 
         # =====================================================
         # 4. Save PNG
         # =====================================================
-        Image.fromarray(img, mode=mode).save(filepath)
+        Image.fromarray(img).save(filepath)
         self.logger.info(f"PNG file saved: {filepath}")
 
     @staticmethod

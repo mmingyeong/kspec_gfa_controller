@@ -361,9 +361,11 @@ def test_save_png_16bit_saves_uint16(tmp_path, logger):
     out = tmp_path / "img16.png"
     assert out.exists()
 
-    im = Image.open(out)
-    data = np.array(im)
-    # PIL이 모드/플랫폼에 따라 uint16로 읽힐 수 있음 (대부분 uint16)
+    # PNG IHDR stores the bit depth and color type after the width and height.
+    assert out.read_bytes()[24:26] == bytes([16, 0])
+    with Image.open(out) as im:
+        data = np.array(im)
+    assert (data.min(), data.max()) == (0, 65535)
     assert data.dtype in (np.uint16, np.int32, np.int64)
 
 
@@ -454,6 +456,7 @@ def test_png_flat_16bit_and_invalid_scale(tmp_path, logger, monkeypatch):
     monkeypatch.chdir(tmp_path)
     img = GFAImage(logger=logger)
     img.save_png(np.ones((6, 6)), "flat16", bit_depth=16)
+    assert (tmp_path / "flat16.png").read_bytes()[24:26] == bytes([16, 0])
     with Image.open("flat16.png") as png:
         assert png.getextrema() == (0, 0)
     monkeypatch.setattr(mod.ZScaleInterval, "get_limits", lambda self, data: (1, 1))
